@@ -1668,6 +1668,15 @@ that show as `missing` until the robot code logs them. The power distribution
 panel is a CTRE PDP 2 in 2027 as in 2026; it logs nothing unless the robot code
 reads it.
 
+**Energy and battery entry names (2026-11-27).** The PDP 2 has no CAN, so the
+robot code cannot read it at all. In 2027, whole-robot current and energy come
+from Playing With Fusion's Battery Fuel Gauge (BFG) on CAN, which the port
+proposed for 3061-lib logs as inputs at `/BFG`, with the battery's data
+(`/BFG/Battery`) and the match summary (`/BFG/Match`) each recorded once.
+`questions2027.json` asks the BFG for the battery's energy per match in place of
+the panel's current, and names subsystem energy `/RealOutputs/Energy/<Subsystem>/Joules`:
+the robot code computes it, so it is an output, and patterns match whole paths.
+
 ## 12. Test Fixtures and Logging Conventions
 
 **Done.** The suite is season-parameterized; see
