@@ -10,22 +10,32 @@
         {
             "question": "How much energy does each subsystem use per match (J)?",
             "askedBy": "Geoff",
-            "ask": "measure increase '/Energy/*/Joules'"
+            "ask": "measure increase '/RealOutputs/Energy/*/Joules'"
         },
         {
             "question": "How much energy does the whole robot use per match (J)?",
             "askedBy": "Geoff",
-            "ask": "measure increase '/Energy/*/Joules' --combine"
+            "ask": "measure increase '/RealOutputs/Energy/*/Joules' --combine"
         },
         {
             "question": "What is each subsystem's peak power per match (W)?",
             "askedBy": "Geoff",
-            "ask": "measure max '/Energy/*/Watts'"
+            "ask": "measure max '/RealOutputs/Energy/*/Watts'"
         },
         {
-            "question": "How much current does the power distribution panel report per match (A x s)?",
+            "question": "How much energy does the battery deliver per match, from the Battery Fuel Gauge (Wh)?",
             "askedBy": "Geoff",
-            "ask": "measure integral /PowerDistribution/TotalCurrent"
+            "ask": "measure increase /BFG/DodWh"
+        },
+        {
+            "question": "How low does the voltage at the battery terminals get per match, from the Battery Fuel Gauge?",
+            "askedBy": "Geoff",
+            "ask": "measure min /BFG/VoltageVolts"
+        },
+        {
+            "question": "Which battery was in the robot for each match?",
+            "askedBy": "Geoff",
+            "ask": "find /BFG/Battery/Nickname"
         },
         {
             "question": "How many times does the robot brown out per match?",

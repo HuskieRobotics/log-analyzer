@@ -614,7 +614,7 @@ command that answers it: what follows the log folder.
         {
             "question": "How much energy does each subsystem use per match (J)?",
             "askedBy": "Geoff",
-            "ask": "measure increase '/Energy/*/Joules'"
+            "ask": "measure increase '/RealOutputs/Energy/*/Joules'"
         }
     ]
 }
@@ -637,9 +637,9 @@ Two files ship:
 - `questions2026.json` holds the 2026 season summary's questions. `check`
   flags the two the 2026 logging could not answer.
 - `questions2027.json` is a start for 2027. Its new questions use entry names
-  proposed for the robot code, such as `/Drivetrain/DistanceMeters` and
-  `/Energy/<Subsystem>/Joules`, so they show as `missing` until the robot code
-  logs them.
+  proposed for the robot code, such as `/Drivetrain/DistanceMeters`,
+  `/RealOutputs/Energy/<Subsystem>/Joules` and the Battery Fuel Gauge's
+  `/BFG/DodWh`, so they show as `missing` until the robot code logs them.
 
 **Logging so a question is one command.**
 - **Anything to be added up** (distance, energy, game pieces) is easiest as a
@@ -649,8 +649,14 @@ Two files ship:
 - **A plain number** (speed in m/s, power in W), not only a struct field, gets
   per-mode statistics at indexing, so `measure integral`, `mean`, `max` and
   `rms` answer without reading any samples.
-- **Name entries so one segment varies** (`/Energy/<Subsystem>/Joules`), so one
-  pattern reaches every subsystem and `--combine` gives the total.
+- **Name entries so one segment varies** (`/RealOutputs/Energy/<Subsystem>/Joules`),
+  so one pattern reaches every subsystem and `--combine` gives the total.
+- **Mind where AdvantageKit puts an entry.** Patterns match whole paths. A value
+  the robot code records with `Logger.recordOutput` is under `/RealOutputs/`; an
+  input passed to `Logger.processInputs` is at the root, like `/BFG/DodWh`.
+- **Keep a name out of other patterns.** `'/**/*SupplyCurrent*' --combine` adds
+  up every entry whose name contains `SupplyCurrent`, so a current limit named
+  `DriveSupplyCurrentLimit` would be added in as amps.
 - **Put the unit in the name, and keep names and units fixed all season.** In
   2026, temperatures changed from kelvin to °C in March, which splits a trend.
 
