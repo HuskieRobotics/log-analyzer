@@ -8,6 +8,46 @@
             "ask": "measure increase /Drivetrain/DistanceMeters"
         },
         {
+            "question": "How many odometry samples are rejected as implausible per match? It should be close to 0; more means a CAN bus or gyro dropout.",
+            "askedBy": "Geoff",
+            "ask": "measure increase /RealOutputs/Drivetrain/RejectedOdometrySampleCount"
+        },
+        {
+            "question": "How many odometry samples are dropped per match because the robot loop fell behind?",
+            "askedBy": "Geoff",
+            "ask": "measure increase /Drivetrain/DroppedOdometrySamples"
+        },
+        {
+            "question": "How many odometry samples are corrected for skid per match? At 250 Hz, 250 samples is a second of skidding.",
+            "askedBy": "Geoff",
+            "ask": "measure increase /RealOutputs/Drivetrain/SkidCorrectedSampleCount"
+        },
+        {
+            "question": "How many times per match is the estimated pose moved back onto the field?",
+            "askedBy": "Geoff",
+            "ask": "measure increase /RealOutputs/Drivetrain/ConstrainPoseToFieldCount"
+        },
+        {
+            "question": "How far past the field's walls does the estimated robot extend per match (m)? More than 1 m means the odometry was corrupt, not slipping.",
+            "askedBy": "Geoff",
+            "ask": "measure max /RealOutputs/Drivetrain/RobotOutsideFieldMeters"
+        },
+        {
+            "question": "How much do the gyro's and the wheels' accelerations disagree on average per match (m/s^2)? This is the noise a collision threshold must clear (3061-lib #116).",
+            "askedBy": "Geoff",
+            "ask": "measure mean /RealOutputs/Drivetrain/Collision/AccelerationDisagreementMPS2"
+        },
+        {
+            "question": "What is the largest disagreement between the gyro's and the wheels' accelerations per match (m/s^2)? Collisions and pushes should show here (3061-lib #116).",
+            "askedBy": "Geoff",
+            "ask": "measure max /RealOutputs/Drivetrain/Collision/AccelerationDisagreementMPS2"
+        },
+        {
+            "question": "How many times per match does the gyro measure more than 2 g horizontally, the acceleration Orbit (1690) treats as a collision?",
+            "askedBy": "Geoff",
+            "ask": "measure rises /RealOutputs/Drivetrain/Collision/GyroAccelerationG --above 2"
+        },
+        {
             "question": "How much energy does each subsystem use per match (J)?",
             "askedBy": "Geoff",
             "ask": "measure increase '/RealOutputs/Energy/*/Joules'"
