@@ -43,6 +43,31 @@
             "ask": "measure max /RealOutputs/Energy/BreakerDamage"
         },
         {
+            "question": "What is the battery's internal resistance in each match, from the Battery Fuel Gauge (ohms)? Pair it with the battery in the robot for each match to trend each battery.",
+            "askedBy": "Geoff",
+            "ask": "measure mean /RealOutputs/Energy/Estimates/Battery/ResistanceOhms --by match"
+        },
+        {
+            "question": "What is the resistance of the main wires, breaker and power panel in each match (ohms)?",
+            "askedBy": "Geoff",
+            "ask": "measure mean /RealOutputs/Energy/Estimates/Wiring/ResistanceOhms --by match"
+        },
+        {
+            "question": "What resistance does the robot controller see from the battery and wiring combined, per match (ohms)?",
+            "askedBy": "Geoff",
+            "ask": "measure mean /RealOutputs/Energy/Estimates/BatteryAndWiring/ResistanceOhms"
+        },
+        {
+            "question": "How low does the current budget (before brownout or breaker damage) get per match (A)?",
+            "askedBy": "Geoff",
+            "ask": "measure min /RealOutputs/Energy/Budget/TotalAmps"
+        },
+        {
+            "question": "How low would a dynamic drive current limit have gone per match (A per drive motor)?",
+            "askedBy": "Geoff",
+            "ask": "measure min /RealOutputs/Energy/Budget/DriveLimitAmps"
+        },
+        {
             "question": "How much energy does the battery deliver per match, from the Battery Fuel Gauge (Wh)?",
             "askedBy": "Geoff",
             "ask": "measure increase /BFG/DodWh"
