@@ -5,7 +5,12 @@
         {
             "question": "How far does the robot drive per match (m)?",
             "askedBy": "Geoff",
-            "ask": "measure increase /Drivetrain/DistanceMeters"
+            "ask": "measure increase /RealOutputs/Drivetrain/DistanceMeters"
+        },
+        {
+            "question": "What is the robot's top speed per match (m/s)?",
+            "askedBy": "Geoff",
+            "ask": "measure max /RealOutputs/Drivetrain/SpeedMPS"
         },
         {
             "question": "How many odometry samples are rejected as implausible per match? It should be close to 0; more means a CAN bus or gyro dropout.",
@@ -43,9 +48,39 @@
             "ask": "measure max /RealOutputs/Drivetrain/Collision/AccelerationDisagreementMPS2"
         },
         {
-            "question": "How many times per match does the gyro measure more than 2 g horizontally, the acceleration Orbit (1690) treats as a collision?",
+            "question": "How many impacts does the robot take per match? An impact is more than 1.5 g horizontally, more than the drivetrain can produce on its own. Each sensor that measures impacts (the Pigeon and SystemCore's IMU) has a row, until January's testing shows which to use (3061-lib #202).",
             "askedBy": "Geoff",
-            "ask": "measure rises /RealOutputs/Drivetrain/Collision/GyroAccelerationG --above 2"
+            "ask": "measure increase '/RealOutputs/Drivetrain/Collision/*/ImpactCount'"
+        },
+        {
+            "question": "How hard is the hardest impact per match (g), as measured by each sensor?",
+            "askedBy": "Geoff",
+            "ask": "measure max '/RealOutputs/Drivetrain/Collision/*/ImpactPeakG'"
+        },
+        {
+            "question": "How many times per match does an impact reach the limit of the Pigeon's accelerometer (2 g on any axis, the acceleration Orbit (1690) treats as a collision)? The true peak of such an impact is unknown.",
+            "askedBy": "Geoff",
+            "ask": "measure rises /RealOutputs/Drivetrain/Collision/Pigeon/AccelerometerSaturated"
+        },
+        {
+            "question": "When was each impact, and how hard was it (g), as measured by each sensor? Line these up with the times of brownouts and CAN errors.",
+            "askedBy": "Geoff",
+            "ask": "find '/RealOutputs/Drivetrain/Collision/*/ImpactPeakG' --above 0"
+        },
+        {
+            "question": "How long does the robot spend in each zone per match (s)?",
+            "askedBy": "Geoff",
+            "ask": "measure time '/RealOutputs/Field/InZone/*' --equals true"
+        },
+        {
+            "question": "How many times does the robot enter each zone per match?",
+            "askedBy": "Geoff",
+            "ask": "measure rises '/RealOutputs/Field/InZone/*'"
+        },
+        {
+            "question": "Which zones does the robot pass through during autonomous, and when?",
+            "askedBy": "Geoff",
+            "ask": "find /RealOutputs/Field/Zone --while auto"
         },
         {
             "question": "How much energy does each subsystem use per match (J)?",
@@ -125,7 +160,12 @@
         {
             "question": "How many times does the robot brown out per match?",
             "askedBy": "carried over from 2026",
-            "ask": "measure rises /SystemStats/BrownedOut"
+            "ask": "measure increase /SystemStats/FaultCounts/Brownout"
+        },
+        {
+            "question": "How many errors does each CAN bus have per match?",
+            "askedBy": "Geoff",
+            "ask": "measure increase '/SystemStats/Network/CAN*/*/Errors'"
         },
         {
             "question": "How low does the battery voltage get per match?",
