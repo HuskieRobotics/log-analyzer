@@ -549,6 +549,7 @@ season        59  166,602      2,824       1   10,239
 | `integral` | Value × seconds held: amps give A·s, m/s gives meters | yes |
 | `mean`, `rms` | Time-weighted mean, root mean square | no |
 | `max`, `min` | Highest, lowest value held | no |
+| `p95`, `p99` | The value it was at or below 95% or 99% of the time; for loop times, where `max` is one spike | no |
 
 Each event's row gives its matches, the total where adding up makes sense (the
 time-weighted overall value otherwise), the average per match, and the lowest
