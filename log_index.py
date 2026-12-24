@@ -1,5 +1,5 @@
 #! /usr/bin/env python3
-"""The log index: each .wpilog extracted once into SQLite, then queried many times.
+"""The log index: each log extracted once into SQLite, then queried many times.
 
     ./log_index.py build ./logs                           # state tier + manifest
     ./log_index.py build ./logs --config checks2026.json  # + what that config reads
@@ -25,10 +25,12 @@ What is stored (see claude/ROADMAP.md §3.4 and §4):
   them" precise: `/**/*Connected*` could in principle be a leaf inside any
   struct, but the manifest knows which structs actually produce such a leaf.
 
-A file is identified by the sha256 of its contents, never by its name, so a
-renamed or re-copied log is recognised and re-indexing is idempotent. The
-.wpilog stays the source of truth: the schema is versioned, and a version change
-rebuilds the index rather than migrating it, since extraction is cheap.
+Logs are .wpilog files or, from 2027, XZ-compressed .wpilogxz files (refer to
+log_files.py); "the .wpilog" below means either. A file is identified by the
+sha256 of its contents, never by its name, so a renamed or re-copied log is
+recognised and re-indexing is idempotent. The .wpilog stays the source of
+truth: the schema is versioned, and a version change rebuilds the index rather
+than migrating it, since extraction is cheap.
 
 **Replay.** `load_log` rebuilds the Log that `analysis.process_log_file` would
 have produced, by feeding the stored records through the same `RecordCapture`
@@ -44,7 +46,6 @@ import difflib
 import hashlib
 import json
 import math
-import mmap
 import os
 import re
 import sqlite3
@@ -61,6 +62,7 @@ from capture import (MANDATORY_ENTRIES, STRUCT_PREFIX, STRUCT_SCHEMA_PREFIX,
                      RecordCapture, config_entry_names, filters_from_config, put_record)
 from datalog import DataLogReader, DataLogRecord
 from entry_patterns import EntryPattern
+from log_files import is_log_name, is_replay_name, log_stem, open_log
 from Log import Log
 from StructDecoder import StructDecoder
 
@@ -111,7 +113,6 @@ REPLAY_PREFIX = "/ReplayOutputs/"
 # costs at most this much, and a genuine long pause catches up within a few
 # records. Raw timestamps are kept wherever a replay depends on them.
 MAX_CLOCK_STEP_US = 60 * 1_000_000
-REPLAY_SUFFIX = "_sim.wpilog"
 
 
 def _mode_of(state: List[int]) -> int:
@@ -254,7 +255,7 @@ _MATCH_TOKEN = re.compile(r"^(?:p|q|e|sf|f|qf)\d+$", re.IGNORECASE)
 
 def parse_log_name(name: str) -> Tuple[Optional[str], Optional[str]]:
     """(event, match) from a log's file name, either None when absent."""
-    stem = name[:-len(".wpilog")] if name.endswith(".wpilog") else name
+    stem = log_stem(name)
     # sync_logs.py keeps the readable part of a log it gave up on this way.
     if stem.endswith(".truncated"):
         stem = stem[:-len(".truncated")]
@@ -782,7 +783,7 @@ class LogIndex:
         patterns read an entry not yet stored.
         """
         name = os.path.basename(path)
-        if name.endswith(REPLAY_SUFFIX):
+        if is_replay_name(name):
             return BuildResult(name, "skipped", "AdvantageKit replay")
         started = time.monotonic()
         before = os.stat(path)
@@ -795,12 +796,8 @@ class LogIndex:
                                f"stored {added} more entr{'y' if added == 1 else 'ies'}",
                                time.monotonic() - started)
 
-        with open(path, "rb") as handle:
-            buffer = mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ)
-            try:
-                scan = _scan(buffer)
-            finally:
-                buffer.close()
+        with open_log(path) as buffer:
+            scan = _scan(buffer)
         if scan is None:
             return BuildResult(name, "skipped", "not a valid log file")
         if scan.replay:
@@ -882,12 +879,8 @@ class LogIndex:
         if not wanted:
             return 0
         by_seq = {row.start_seq: row for row in wanted}
-        with open(path, "rb") as handle:
-            buffer = mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ)
-            try:
-                scan = _scan(buffer, keep=set(by_seq))
-            finally:
-                buffer.close()
+        with open_log(path) as buffer:
+            scan = _scan(buffer, keep=set(by_seq))
         if scan is None:
             return 0
         ids = [by_seq[entry.start_seq].id if entry.start_seq in by_seq else -1
@@ -1180,7 +1173,7 @@ def _size_text(size: int) -> str:
 
 
 def find_logs(sources: Sequence[str]) -> List[str]:
-    """Every .wpilog named, or found anywhere under a named folder.
+    """Every log (.wpilog or .wpilogxz) named, or found anywhere under a named folder.
 
     A season's logs end up in many places - one folder per event, practice
     sessions synced from different laptops - so folders are walked whole.
@@ -1194,7 +1187,7 @@ def find_logs(sources: Sequence[str]) -> List[str]:
         for folder, subfolders, names in os.walk(source):
             subfolders[:] = sorted(name for name in subfolders if not name.startswith("."))
             found.update(os.path.join(folder, name) for name in names
-                         if name.endswith(".wpilog"))
+                         if is_log_name(name))
     return sorted(found)
 
 

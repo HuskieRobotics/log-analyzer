@@ -36,6 +36,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from capture import MANDATORY_ENTRIES, filters_from_config, passes_filter
 from entry_patterns import EntryPattern
+from log_files import is_replay_name
 from log_index import (DEFAULT_INDEX_NAME, LogIndex, Manifest, NotAnIndexError,
                        _decode_state, default_index_path, find_logs)
 
@@ -394,7 +395,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"Error loading config file: {error}", file=sys.stderr)
         return 2
     logs = [path for path in find_logs([args.log_folder])
-            if not path.endswith("_sim.wpilog")]
+            if not is_replay_name(os.path.basename(path))]
     if not logs:
         print(f"No log files found in {args.log_folder}", file=sys.stderr)
         return 2
