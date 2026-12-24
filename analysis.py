@@ -3,7 +3,6 @@
 import argparse
 import json
 import re
-import mmap
 import os
 import sys
 import bisect
@@ -17,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import (Dict, List, Optional, Set, Tuple, Any, Union,
                     Callable)
 from datalog import DataLogReader
+from log_files import is_log_name, open_log
 from Log import Log, LoggableType
 from entry_patterns import EntryPattern, expand_roles
 from report_output import (FileReport, Report, ReportSection, describe_durations,
@@ -994,7 +994,7 @@ def log_recorded_at(path: str) -> datetime:
     """When a log was recorded, from its name if possible, else its mtime.
 
     Args:
-        path: Path to a .wpilog file
+        path: Path to a .wpilog or .wpilogxz file
 
     Returns:
         A datetime usable as a sort key. Names without a recognisable timestamp
@@ -1034,8 +1034,7 @@ def log_contains_match(log_file_path: str) -> bool:
     negative needs the whole file, which is the price of skipping it.
     """
     try:
-        with open(log_file_path, "rb") as handle:
-            buffer = mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ)
+        with open_log(log_file_path) as buffer:
             reader = DataLogReader(buffer)
             if not reader:
                 return False
@@ -1415,8 +1414,7 @@ def process_log_file(log_file_path: str, mandatory_entries: Set[str], target_ent
     """
     print(f"\nProcessing: {os.path.basename(log_file_path)}")
 
-    with open(log_file_path, "rb") as f:
-        mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+    with open_log(log_file_path) as mm:
         reader = DataLogReader(mm)
         if not reader:
             print(f"  Warning: {os.path.basename(log_file_path)} is not a valid log file")
@@ -1483,9 +1481,9 @@ def main() -> None:
     global VERBOSE
 
     parser = argparse.ArgumentParser(
-        description="Analyze a folder of WPILib .wpilog files.",
+        description="Analyze a folder of WPILib .wpilog and .wpilogxz files.",
         usage="analysis.py <log_folder> <config_json_file> [options]")
-    parser.add_argument("log_folder", help="directory containing .wpilog files")
+    parser.add_argument("log_folder", help="directory containing .wpilog and .wpilogxz files")
     parser.add_argument("config_json_file", help="JSON configuration file")
     parser.add_argument("--html", metavar="PATH",
                         help="also write a self-contained HTML report here")
@@ -1551,7 +1549,7 @@ def main() -> None:
     # Get list of files to process
     log_files = []
     for filename in os.listdir(log_folder):
-        if filename.endswith('.wpilog'):
+        if is_log_name(filename):
             log_files.append(os.path.join(log_folder, filename))
     
     if not log_files:

@@ -26,6 +26,7 @@ from sync_logs import (  # noqa: E402
     FAILURES_NAME,
     GIVE_UP_AFTER,
     LISTING_SCRIPT,
+    LOG_NAME_PATTERN,
     apply_selection,
     recorded_at,
     find_growing_files,
@@ -90,7 +91,7 @@ class WindowsQuotingTest(unittest.TestCase):
     """The pit laptop is Windows; the remote script must survive its quoting."""
 
     def test_remote_script_round_trips_through_windows_argv(self):
-        script = LISTING_SCRIPT.format(dirs="'/media/sda1' '/U'", suffix=".wpilog")
+        script = LISTING_SCRIPT.format(dirs="'/media/sda1' '/U'", pattern=LOG_NAME_PATTERN)
         flattened = subprocess.list2cmdline(["ssh", "admin@10.30.61.2", script])
         self.assertEqual(parse_windows_command_line(flattened)[2], script)
 
@@ -99,7 +100,7 @@ class WindowsQuotingTest(unittest.TestCase):
         self.assertNotIn("\n", LISTING_SCRIPT)
 
     def test_script_is_valid_posix_shell(self):
-        script = LISTING_SCRIPT.format(dirs="'/definitely/not/here'", suffix=".wpilog")
+        script = LISTING_SCRIPT.format(dirs="'/definitely/not/here'", pattern=LOG_NAME_PATTERN)
         done = subprocess.run(["/bin/sh", "-c", script], capture_output=True, text=True)
         self.assertEqual(done.returncode, 0)
         self.assertEqual(done.stdout, "")
@@ -122,6 +123,23 @@ class MissingToolsTest(unittest.TestCase):
         # tool must say so rather than fail obscurely mid-transfer.
         self.assertEqual(shutil.which("sshpass") is None,
                          "sshpass" in source_with_pass.missing_tools())
+
+
+class SystemCoreDefaultsTest(unittest.TestCase):
+    """From 2027 the robot's controller is SystemCore rather than a roboRIO."""
+
+    def test_it_logs_in_as_systemcore(self):
+        self.assertEqual(sync_logs.DEFAULT_USER, "systemcore")
+
+    def test_sshpass_answers_with_systemcores_password(self):
+        source = SshSource("10.30.61.2", sync_logs.DEFAULT_USER, use_sshpass=True)
+        self.assertEqual(source._wrap(["ssh"]), ["sshpass", "-p", "systemcore", "ssh"])
+
+    def test_advantagekits_log_folder_is_searched(self):
+        # AdvantageKit logs to /U/logs on SystemCore by default; find searches each
+        # folder and everything under it
+        self.assertTrue(any(folder == "/U/logs" or "/U/logs".startswith(folder + "/")
+                            for folder in sync_logs.DEFAULT_REMOTE_DIRS))
 
 
 class ParseListingTest(unittest.TestCase):
@@ -147,6 +165,18 @@ class ParseListingTest(unittest.TestCase):
     def test_non_log_files_are_ignored(self):
         line = ("-rw-r--r--  1 admin admin 10 Sep  8 12:06 /U/notes.txt")
         self.assertEqual(parse_listing(line), [])
+
+    def test_compressed_logs_parse(self):
+        line = ("-rw-r--r-- 1 systemcore systemcore 8123456 Dec 24 12:06 "
+                "/U/logs/akit_26-12-24_12-00-00.wpilogxz")
+        self.assertEqual(parse_listing(line), [RemoteFile(
+            "/U/logs/akit_26-12-24_12-00-00.wpilogxz", 8123456)])
+
+    def test_names_that_only_contain_a_log_suffix_are_ignored(self):
+        # the robot's find matches *.wpilog*, so the suffix decides
+        text = ("-rw-r--r-- 1 a b 10 Sep  8 12:06 /U/x.wpilog.bak\n"
+                "-rw-r--r-- 1 a b 10 Sep  8 12:06 /U/x.wpilogxz.part\n")
+        self.assertEqual(parse_listing(text), [])
 
     def test_short_and_malformed_lines_are_ignored(self):
         text = ("total 12\n"
@@ -294,9 +324,11 @@ class LocalIndexTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "a.wpilog").write_bytes(b"12345")
+            (root / "b.wpilogxz").write_bytes(b"123")
+            (root / "b.wpilogxz.part").write_bytes(b"1")
             (root / "notes.txt").write_text("ignore me")
             (root / "sub").mkdir()
-            self.assertEqual(local_index(root), {"a.wpilog": 5})
+            self.assertEqual(local_index(root), {"a.wpilog": 5, "b.wpilogxz": 3})
 
     def test_missing_folder_is_empty(self):
         self.assertEqual(local_index(Path("/no/such/folder")), {})
@@ -507,6 +539,15 @@ class EndToEndTest(unittest.TestCase):
         result = self.run_sync()
         self.assertEqual([f.name for f in result.downloaded], ["match3.wpilog"])
 
+    def test_compressed_logs_are_copied_and_then_skipped(self):
+        (self.robot / "match3.wpilogxz").write_bytes(b"c" * 30)
+        (self.robot / "rio.hoot").write_bytes(b"h" * 30)
+        result = self.run_sync()
+        self.assertIn("match3.wpilogxz", [f.name for f in result.downloaded])
+        self.assertEqual((self.dest / "match3.wpilogxz").read_bytes(), b"c" * 30)
+        self.assertFalse((self.dest / "rio.hoot").exists())
+        self.assertEqual(self.run_sync().downloaded, [])
+
     def test_a_truncated_local_copy_is_refetched(self):
         self.run_sync()
         (self.dest / "match1.wpilog").write_bytes(b"a" * 10)  # simulate a partial
@@ -694,6 +735,11 @@ class FailureRecordTest(unittest.TestCase):
     def test_the_truncated_copy_is_still_a_log_with_its_date(self):
         name = truncated_name("akit_26-10-20_00-57-11_wimil.wpilog")
         self.assertEqual(name, "akit_26-10-20_00-57-11_wimil.truncated.wpilog")
+        self.assertIsNotNone(recorded_at(name))
+
+    def test_a_truncated_compressed_copy_stays_compressed(self):
+        name = truncated_name("akit_26-12-24_12-00-00_wimil.wpilogxz")
+        self.assertEqual(name, "akit_26-12-24_12-00-00_wimil.truncated.wpilogxz")
         self.assertIsNotNone(recorded_at(name))
 
 

@@ -1,5 +1,5 @@
 #! /usr/bin/env python3
-r"""Copy new .wpilog files off the roboRIO.
+r"""Copy new logs (.wpilog and .wpilogxz files) off the robot's SystemCore.
 
 A standalone tool. It shares nothing with analysis.py but the destination folder,
 which is deliberate: the two have different failure modes, different lifetimes,
@@ -28,7 +28,8 @@ partway - the robot losing power mid-write, or a bad spot on the stick - so that
 the robot cannot read its tail, and every attempt then fails at the same place.
 Failures are remembered in the destination folder, and after GIVE_UP_AFTER at
 the same remote size the readable part is kept as `<name>.truncated.wpilog`
-(the reader stops cleanly at a cut-off record, so it analyses and opens in
+(or `.truncated.wpilogxz`; the reader stops cleanly at a cut-off record, and a
+cut-off .wpilogxz decompresses up to where it stops, so it analyses and opens in
 AdvantageScope) and the log is skipped from then on. A change in its size, or
 --retry-failed, tries it again.
 
@@ -45,18 +46,20 @@ nothing there. Three differences matter:
   * `UserKnownHostsFile=/dev/null` is a Unix path that Win32-OpenSSH rejects, so
     NULL_DEVICE selects NUL on Windows.
 
-Because ssh reads a password from the console rather than stdin, an empty
-password cannot be supplied non-interactively on any platform. Install a key
-once, interactively (press Enter at the password prompt):
+SystemCore's `systemcore` user has the password `systemcore`, and ssh reads a
+password from the console rather than stdin, so without sshpass it cannot be
+supplied non-interactively on any platform. Install a key once, interactively
+(answer the password prompt with `systemcore`):
 
     ssh-keygen -t ed25519
     # Windows PowerShell - there is no ssh-copy-id:
-    type $env:USERPROFILE\.ssh\id_ed25519.pub | ssh admin@10.30.61.2 ^
+    type $env:USERPROFILE\.ssh\id_ed25519.pub | ssh systemcore@10.30.61.2 ^
         "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys"
     # macOS / Linux:
-    ssh-copy-id admin@10.30.61.2
+    ssh-copy-id systemcore@10.30.61.2
 
-After that every sync is non-interactive on any platform.
+After that every sync is non-interactive on any platform. Reimaging SystemCore
+removes the key, so install it again after an update.
 """
 
 import argparse
@@ -76,13 +79,21 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
 DEFAULT_HOST = "10.30.61.2"
-DEFAULT_USER = "admin"
+DEFAULT_USER = "systemcore"
+# SystemCore's, for --sshpass.
+DEFAULT_PASSWORD = "systemcore"
 
-# AdvantageKit commonly writes to a USB stick rather than internal storage, and
-# which mount point appears depends on the stick.
-DEFAULT_REMOTE_DIRS = ("/media/sda1", "/media/sda2", "/U", "/home/lvuser/logs")
+# AdvantageKit writes to the USB drive, which SystemCore mounts at /U (it logs to
+# /U/logs by default; a second drive mounts at /V). WPILib's DataLogManager writes
+# to /home/systemcore/logs without one.
+DEFAULT_REMOTE_DIRS = ("/U", "/home/systemcore/logs")
 
-LOG_SUFFIX = ".wpilog"
+# From 2027, AdvantageKit compresses its logs with XZ (.wpilogxz) by default.
+LOG_SUFFIXES = (".wpilog", ".wpilogxz")
+
+# What the robot's `find` matches; the suffixes above then decide, since `find`
+# has no portable way to match either of two suffixes without parentheses.
+LOG_NAME_PATTERN = "*.wpilog*"
 
 # An unreachable robot is the normal case, not a failure, so sync still exits 0.
 # A caller that needs to tell "nothing to do" from "everything copied" matches
@@ -109,7 +120,8 @@ FAILURES_NAME = ".sync-failures.json"
 # that would lose a match log; a log that is merely still growing never reaches
 # it, since its size differs on every attempt.
 GIVE_UP_AFTER = 3
-TRUNCATED_SUFFIX = ".truncated" + LOG_SUFFIX
+# Inserted before the suffix of a log that is kept truncated.
+TRUNCATED_INFIX = ".truncated"
 
 # How often a transfer reports its progress. On a terminal the line is rewritten
 # in place, so it can be frequent; anywhere else - pit_monitor's pipe, a log file
@@ -119,14 +131,14 @@ PROGRESS_REFRESH_PIPE = 5.0
 
 # One `find` over several starting points, formatted by `ls -l`. Deliberately
 # free of pipes, `while read` loops and command substitution: a version using all
-# three hung on the roboRIO, while `ssh <host> true` returned in under a second,
-# so the fault was the script rather than the connection. `find` and `ls` exist
+# three hung on the 2026 robot's roboRIO, while `ssh <host> true` returned in under
+# a second, so the fault was the script rather than the connection. `find` and `ls` exist
 # on any image; GNU-only `find -printf` and `stat -c` are still avoided.
 #
 # Single line, because Windows flattens the argument list into one command string
 # before CreateProcess sees it and embedded newlines arrive mangled.
 LISTING_SCRIPT = (
-    "find {dirs} -type f -name '*{suffix}' -exec ls -l {{}} + 2>/dev/null || true"
+    "find {dirs} -type f -name '{pattern}' -exec ls -l {{}} + 2>/dev/null || true"
 )
 
 # Increasingly demanding remote commands for --probe; the first that fails or
@@ -137,9 +149,9 @@ PROBE_STEPS = (
     ("list root", "ls /"),
     ("see the candidate log directories", "ls -d {dirs} 2>/dev/null || true"),
     ("find log files",
-     "find {dirs} -type f -name '*{suffix}' 2>/dev/null || true"),
+     "find {dirs} -type f -name '{pattern}' 2>/dev/null || true"),
     ("find with ls -l (the listing actually used)",
-     "find {dirs} -type f -name '*{suffix}' -exec ls -l {{}} + 2>/dev/null || true"),
+     "find {dirs} -type f -name '{pattern}' -exec ls -l {{}} + 2>/dev/null || true"),
 )
 
 
@@ -181,7 +193,7 @@ def parse_listing(text: str) -> List[RemoteFile]:
         if len(fields) < 9 or not fields[4].isdigit():
             continue
         path = fields[8].strip()
-        if path.endswith(LOG_SUFFIX):
+        if path.endswith(LOG_SUFFIXES):
             files.append(RemoteFile(path=path, size=int(fields[4])))
     return files
 
@@ -293,7 +305,7 @@ def find_growing_files(first: Sequence[RemoteFile],
                        second: Sequence[RemoteFile]) -> set:
     """Paths whose size changed between two listings, i.e. still being written.
 
-    A powered roboRIO logs continuously, so the log it currently has open grows
+    A powered robot logs continuously, so the log it currently has open grows
     between any two listings. That file must not be downloaded: a snapshot of it
     is truncated, and worse, it would then match on size and look complete.
 
@@ -310,7 +322,7 @@ def local_index(destination: Path) -> Dict[str, int]:
         return {}
     return {entry.name: entry.stat().st_size
             for entry in destination.iterdir()
-            if entry.is_file() and entry.name.endswith(LOG_SUFFIX)}
+            if entry.is_file() and entry.name.endswith(LOG_SUFFIXES)}
 
 
 def select_new_files(remote_files: Sequence[RemoteFile],
@@ -394,8 +406,15 @@ def reporting_progress(partial: Path, total: int, name: str):
 
 
 def truncated_name(name: str) -> str:
-    """Where the readable part of a log that could not be copied is kept."""
-    return name[:-len(LOG_SUFFIX)] + TRUNCATED_SUFFIX
+    """Where the readable part of a log that could not be copied is kept.
+
+    `x.wpilog` is kept as `x.truncated.wpilog`, and `x.wpilogxz` as
+    `x.truncated.wpilogxz`, so it is still read as the kind of log it is.
+    """
+    for suffix in LOG_SUFFIXES:
+        if name.endswith(suffix):
+            return name[:-len(suffix)] + TRUNCATED_INFIX + suffix
+    return name + TRUNCATED_INFIX
 
 
 def load_failures(destination: Path) -> Dict[str, dict]:
@@ -467,18 +486,19 @@ class LocalSource:
         if not self.root.is_dir():
             return None
         return [RemoteFile(path=str(p), size=p.stat().st_size)
-                for p in sorted(self.root.rglob(f"*{LOG_SUFFIX}")) if p.is_file()]
+                for p in sorted(self.root.rglob(LOG_NAME_PATTERN))
+                if p.is_file() and p.name.endswith(LOG_SUFFIXES)]
 
     def fetch(self, remote: RemoteFile, target: Path) -> None:
         shutil.copyfile(remote.path, target)
 
 
 class SshSource:
-    """Reads from the roboRIO over ssh/scp."""
+    """Reads from the robot over ssh/scp."""
 
     def __init__(self, host: str, user: str, identity: Optional[str] = None,
                  timeout: int = 8, use_sshpass: bool = False,
-                 password: str = "", allow_prompt: bool = False,
+                 password: str = DEFAULT_PASSWORD, allow_prompt: bool = False,
                  debug: bool = False):
         self.host = host
         self.user = user
@@ -487,8 +507,9 @@ class SshSource:
         self.use_sshpass = use_sshpass
         self.password = password
         # BatchMode makes ssh fail fast instead of blocking on a tty prompt, but
-        # it also disables password authentication - including an empty one. Set
-        # allow_prompt to let an interactive password through.
+        # it also disables password authentication, which SystemCore requires
+        # unless a key is installed. Set allow_prompt to let an interactive
+        # password through.
         self.allow_prompt = allow_prompt
         self.debug = debug
 
@@ -549,7 +570,7 @@ class SshSource:
 
     def list_logs(self, remote_dirs: Sequence[str]) -> Optional[List[RemoteFile]]:
         script = LISTING_SCRIPT.format(
-            dirs=" ".join(f"'{d}'" for d in remote_dirs), suffix=LOG_SUFFIX)
+            dirs=" ".join(f"'{d}'" for d in remote_dirs), pattern=LOG_NAME_PATTERN)
         command = self._wrap(
             ["ssh"] + self._options() + [f"{self.user}@{self.host}", script])
         self._announce(command)
@@ -577,20 +598,24 @@ class SshSource:
             combined = done.stderr.lower()
             if ("denied" in combined or "publickey" in combined
                     or "authentication" in combined):
-                # ssh reads a password from the tty, not stdin, so an empty
-                # password cannot be supplied non-interactively. Either give the
-                # robot a key once, or let sshpass answer for us.
-                print(f"  authentication failed. This tool passes BatchMode=yes,"
-                      f" which blocks password\n"
-                      f"  authentication even when the password is empty, so a"
-                      f" plain `ssh {self.user}@{self.host}`\n"
-                      f"  can succeed where this fails. Options:\n"
-                      f"    --allow-prompt   drop BatchMode and answer the"
-                      f" prompt interactively\n"
-                      f"    install a key    the hands-off fix; see this file's"
-                      f" docstring\n"
+                # ssh reads a password from the tty, not stdin, so the password
+                # cannot be supplied non-interactively. Either give the robot a
+                # key once, or let sshpass answer for us.
+                print(f"  authentication failed. SystemCore asks for a password"
+                      f" ({DEFAULT_PASSWORD}), which\n"
+                      f"  this tool can't answer: it passes BatchMode=yes, which"
+                      f" blocks password\n"
+                      f"  authentication, so a plain `ssh {self.user}@{self.host}`"
+                      f" can succeed where this\n"
+                      f"  fails. Options:\n"
+                      f"    install a key    the hands-off fix:"
+                      f" `ssh-copy-id {self.user}@{self.host}`; see this\n"
+                      f"                     file's docstring (reimaging"
+                      f" SystemCore removes the key)\n"
                       f"    --sshpass        if the sshpass tool is available"
-                      f" (not on Windows)",
+                      f" (not on Windows)\n"
+                      f"    --allow-prompt   drop BatchMode and answer the"
+                      f" prompt interactively",
                       file=sys.stderr)
             return None
         return parse_listing(done.stdout)
@@ -628,7 +653,7 @@ def probe(source, remote_dirs: Sequence[str], timeout: int = 12) -> bool:
         return False
     dirs = " ".join(f"'{d}'" for d in remote_dirs)
     for label, template in PROBE_STEPS:
-        command = template.format(dirs=dirs, suffix=LOG_SUFFIX)
+        command = template.format(dirs=dirs, pattern=LOG_NAME_PATTERN)
         ok, detail = source.run_remote(command, timeout)
         print(f"  [{'ok' if ok else 'FAILED':>6}] {label}")
         for line in (detail or "").strip().splitlines()[:6]:
@@ -763,7 +788,8 @@ def give_up(partial: Path, destination: Path, remote: RemoteFile) -> None:
 
     Whatever arrived before the failure is a contiguous prefix - scp truncates a
     failed download at its last contiguous byte - and a wpilog cut off anywhere
-    still reads up to its last whole record.
+    still reads up to its last whole record (a .wpilogxz, up to where its
+    decompression stops).
     """
     kept = destination / truncated_name(remote.name)
     try:
@@ -783,19 +809,21 @@ def give_up(partial: Path, destination: Path, remote: RemoteFile) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Copy new .wpilog files off the roboRIO.")
+        description="Copy new logs (.wpilog and .wpilogxz files) off the "
+                    "robot's SystemCore.")
     parser.add_argument("destination", help="folder to copy logs into")
     parser.add_argument("--host", default=DEFAULT_HOST,
-                        help=f"roboRIO address (default {DEFAULT_HOST})")
+                        help=f"SystemCore's address (default {DEFAULT_HOST})")
     parser.add_argument("--user", default=DEFAULT_USER,
                         help=f"ssh user (default {DEFAULT_USER})")
     parser.add_argument("--identity", help="ssh private key to use")
     parser.add_argument("--sshpass", action="store_true",
-                        help="authenticate via sshpass (needed for an empty "
-                             "password, which ssh cannot supply on its own; "
-                             "not available on Windows - use a key instead)")
-    parser.add_argument("--password", default="",
-                        help="password for --sshpass (default: empty)")
+                        help="authenticate via sshpass, which supplies the "
+                             "password that ssh cannot supply on its own without "
+                             "a key; not available on Windows - use a key instead")
+    parser.add_argument("--password", default=DEFAULT_PASSWORD,
+                        help=f"password for --sshpass (default: {DEFAULT_PASSWORD}, "
+                             f"SystemCore's)")
     parser.add_argument("--remote-dir", action="append", dest="remote_dirs",
                         help="directory to search on the robot (repeatable; "
                              f"default {' '.join(DEFAULT_REMOTE_DIRS)})")
