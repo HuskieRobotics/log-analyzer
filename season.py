@@ -37,6 +37,8 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from capture import (DS_AUTONOMOUS, DS_ENABLED, DS_ROBOT_MODE, TELEOP, mode_of_autonomous,
+                     mode_of_robot_mode)
 from entry_patterns import EntryPattern
 from log_index import (DEFAULT_INDEX_NAME, NUMERIC_SCALAR_TYPES, IndexVersionError, LogIndex,
                        Manifest, NotAnIndexError, default_index_path)
@@ -45,8 +47,11 @@ from Log import Log
 __all__ = ["LogInfo", "select_logs", "Timeline", "MEASURES", "measure", "find",
            "build_parser", "run", "main"]
 
+# "enabled" is auto and teleop: the driving that questions are about. Utility mode
+# (from 2027) runs tuning routines and tries out autos, so it is asked for alone.
 GATES = {"enabled": {"auto", "teleop"}, "auto": {"auto"}, "teleop": {"teleop"},
-         "disabled": {"disabled"}, "always": {"disabled", "auto", "teleop"}}
+         "utility": {"utility"}, "disabled": {"disabled"},
+         "always": {"disabled", "auto", "teleop", "utility"}}
 
 # Measures, and how per-log values combine into a match and an event.
 #   additive: values add up, so a total means something.
@@ -142,22 +147,27 @@ def describe_selection(logs: Sequence[LogInfo], scope: str) -> str:
 # === Reading a log's fields ===================================================
 
 class Timeline:
-    """The robot's mode over a log, from the DriverStation entries."""
+    """The robot's mode over a log, from the DriverStation entries.
+
+    The mode an enabled robot is in comes from /DriverStation/Autonomous before
+    2027 and from the /DriverStation/RobotMode string from 2027 (see capture.py).
+    """
 
     def __init__(self, log: Log, end: float):
         changes = []
-        for name, slot in (("/DriverStation/Enabled", 0), ("/DriverStation/Autonomous", 1)):
+        for name, slot, convert in ((DS_ENABLED, 0, bool), (DS_AUTONOMOUS, 1, mode_of_autonomous),
+                                    (DS_ROBOT_MODE, 1, mode_of_robot_mode)):
             field_ = log.get_field(name)
             if field_ is not None:
-                changes += [(t, slot, bool(v)) for t, v in
+                changes += [(t, slot, convert(v)) for t, v in
                             zip(field_.data.timestamps, field_.data.values)]
         changes.sort(key=lambda change: change[0])
-        state = [False, False]
+        state = [False, None]
         self.times: List[float] = []
         self.modes: List[str] = []
         for t, slot, value in changes:
             state[slot] = value
-            mode = "disabled" if not state[0] else ("auto" if state[1] else "teleop")
+            mode = "disabled" if not state[0] else (state[1] or TELEOP)
             if self.modes and self.times[-1] == t:
                 self.modes[-1] = mode
             elif not self.modes or self.modes[-1] != mode:

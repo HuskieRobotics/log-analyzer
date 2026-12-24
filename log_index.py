@@ -58,8 +58,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
-from capture import (MANDATORY_ENTRIES, STRUCT_PREFIX, STRUCT_SCHEMA_PREFIX,
-                     RecordCapture, config_entry_names, filters_from_config, put_record)
+from capture import (AUTO, DS_ROBOT_MODE, MANDATORY_ENTRIES, STRUCT_PREFIX,
+                     STRUCT_SCHEMA_PREFIX, TELEOP, UTILITY, RecordCapture, config_entry_names,
+                     filters_from_config, mode_of_robot_mode, put_record)
 from datalog import DataLogReader, DataLogRecord
 from entry_patterns import EntryPattern
 from log_files import is_log_name, is_replay_name, log_stem, open_log
@@ -72,7 +73,9 @@ __all__ = ["SCHEMA_VERSION", "DEFAULT_INDEX_NAME", "STATE_TYPES", "LogIndex", "I
 
 # Bump on any change to the tables below or to what extraction records. An
 # index of another version is rebuilt, never migrated.
-SCHEMA_VERSION = 1
+# 2: a 2027 log's robot mode comes from /DriverStation/RobotMode, and utility mode
+#    is a mode of its own
+SCHEMA_VERSION = 2
 
 # Kept beside the logs, like analysis.py's .match-cache.json.
 DEFAULT_INDEX_NAME = ".log-index.sqlite"
@@ -88,14 +91,20 @@ _FLOAT = struct.Struct("<f")
 _INT64 = struct.Struct("<q")
 
 # Which DriverStation input a boolean entry drives, and the encoding of the
-# three inputs (each unknown / false / true) as one small integer.
+# three inputs as one small integer. Enabled and FMS attached are each a digit of
+# unknown / false / true (0-2). The mode is a digit of unknown / teleop / auto /
+# utility (0-3): before 2027 from the Autonomous boolean (false / true), from 2027
+# from the /DriverStation/RobotMode string (see capture.py).
 _DS_SLOT = {"/DriverStation/Enabled": 0, "/DriverStation/Autonomous": 1,
             "/DriverStation/FMSAttached": 2}
-_DS_WEIGHTS = (9, 3, 1)
+_MODE_SLOT = 1
+_MODE_DIGITS = {TELEOP: 1, AUTO: 2, UTILITY: 3}
+_DS_WEIGHTS = (12, 3, 1)
+_DS_BASES = (3, 4, 3)
 
 # Robot modes statistics are split by. Before the robot first reports, it
 # counts as disabled.
-MODES = ("disabled", "auto", "teleop")
+MODES = ("disabled", "auto", "teleop", "utility")
 
 # AdvantageKit's replay writes the outputs it recomputes under this root, into a
 # log named after the original plus "_sim". A replay is a re-run of another log,
@@ -119,16 +128,24 @@ def _mode_of(state: List[int]) -> int:
     """Index into MODES for a DriverStation state (digits as in _DS_WEIGHTS)."""
     if state[0] != 2:
         return 0
-    return 1 if state[1] == 2 else 2
+    return {2: 1, 3: 3}.get(state[1], 2)  # auto, utility, else teleop
 
 
-def _decode_state(state: int) -> Tuple[Optional[bool], Optional[bool], Optional[bool]]:
-    """Invert the DriverStation state encoding to (enabled, autonomous, fms)."""
-    values = []
-    for weight in _DS_WEIGHTS:
-        digit = (state // weight) % 3
-        values.append(None if digit == 0 else digit == 2)
-    return tuple(values)  # type: ignore[return-value]
+def _encode_state(state: List[int]) -> int:
+    """The DriverStation state's digits as one small integer."""
+    return sum(digit * weight for digit, weight in zip(state, _DS_WEIGHTS))
+
+
+def _decode_state(state: int) -> Tuple[Optional[bool], Optional[str], Optional[bool]]:
+    """Invert the DriverStation state encoding to (enabled, mode, fms).
+
+    The mode is capture.AUTO, TELEOP or UTILITY, as capture.passes_filter takes it.
+    """
+    digits = [(state // weight) % base for weight, base in zip(_DS_WEIGHTS, _DS_BASES)]
+    modes = {digit: mode for mode, digit in _MODE_DIGITS.items()}
+    return (None if digits[0] == 0 else digits[0] == 2,
+            modes.get(digits[1]),
+            None if digits[2] == 0 else digits[2] == 2)
 
 
 _SCHEMA = """
@@ -145,9 +162,10 @@ CREATE TABLE files (
     event           TEXT,              -- from the name; often absent
     match           TEXT,              -- from the name; often absent
     fms_attached    INTEGER NOT NULL,  -- ever attached: a match, not a pit session
-    enabled_seconds REAL NOT NULL,     -- auto + teleop
+    enabled_seconds REAL NOT NULL,     -- auto + teleop (not utility: it isn't driving)
     auto_seconds    REAL NOT NULL,
     teleop_seconds  REAL NOT NULL,
+    utility_seconds REAL NOT NULL,     -- enabled in utility mode (from 2027)
     disabled_seconds REAL NOT NULL,    -- including before the robot first reports
     first_us        INTEGER,
     last_us         INTEGER,           -- on the statistics clock (MAX_CLOCK_STEP_US)
@@ -448,6 +466,7 @@ def _scan(buffer: Any, keep: Optional[Set[int]] = None) -> Optional[_Scan]:
     notes: List[str] = []
     state = [0, 0, 0]                  # DriverStation digits, see _DS_WEIGHTS
     ds_slots: Dict[int, int] = {}      # entry index -> DriverStation slot
+    mode_strings: Set[int] = set()     # entry indexes of /DriverStation/RobotMode strings
     stored_flags: List[bool] = []
 
     records = 0
@@ -456,7 +475,7 @@ def _scan(buffer: Any, keep: Optional[Set[int]] = None) -> Optional[_Scan]:
     replay = False
     mode = 0                           # index into MODES
     mode_since: Optional[int] = None
-    mode_us = [0, 0, 0]
+    mode_us = [0] * len(MODES)
     holding: Dict[int, _Entry] = {}    # entries holding a numeric value
     clock: Optional[int] = None        # see MAX_CLOCK_STEP_US
     timestamp_faults = 0
@@ -483,6 +502,9 @@ def _scan(buffer: Any, keep: Optional[Set[int]] = None) -> Optional[_Scan]:
                 active[data.entry] = index
                 if data.type == "boolean" and data.name in _DS_SLOT:
                     ds_slots[index] = _DS_SLOT[data.name]
+                elif data.type == "string" and data.name == DS_ROBOT_MODE:
+                    ds_slots[index] = _MODE_SLOT
+                    mode_strings.add(index)
             elif record.isFinish():
                 try:
                     entry_id = record.getFinishEntry()
@@ -538,12 +560,15 @@ def _scan(buffer: Any, keep: Optional[Set[int]] = None) -> Optional[_Scan]:
         slot = ds_slots.get(index)
         if slot is not None:
             try:
-                value = record.getBoolean()
-            except TypeError:
-                value = None
-            if value is not None:
-                state[slot] = 2 if value else 1
-                if slot == 2 and value:
+                if index in mode_strings:
+                    digit = _MODE_DIGITS.get(mode_of_robot_mode(record.getString()), 0)
+                else:
+                    digit = 2 if record.getBoolean() else 1
+            except (TypeError, UnicodeDecodeError):
+                digit = None
+            if digit is not None:
+                state[slot] = digit
+                if slot == 2 and digit == 2:
                     fms_attached = True
                 new_mode = _mode_of(state)
                 if new_mode != mode:
@@ -555,7 +580,7 @@ def _scan(buffer: Any, keep: Optional[Set[int]] = None) -> Optional[_Scan]:
                         mode_since = now
                     mode = new_mode
 
-        encoded = state[0] * 9 + state[1] * 3 + state[2]
+        encoded = _encode_state(state)
         spans = entry.spans
         if spans.get(encoded, -1) < ts:
             spans[encoded] = ts
@@ -579,7 +604,7 @@ def _scan(buffer: Any, keep: Optional[Set[int]] = None) -> Optional[_Scan]:
             except struct.error:
                 number = None
             if entry.modes is None:
-                entry.modes = [_ModeStats(), _ModeStats(), _ModeStats()]
+                entry.modes = [_ModeStats() for _ in MODES]
             if entry.held is not None:
                 _release(entry, mode, now)
             if number is not None and number == number:  # NaN holds nothing
@@ -813,12 +838,13 @@ class LogIndex:
             file_id = self.conn.execute(
                 "INSERT INTO files (sha256, name, size, recorded_at, event, match, "
                 "fms_attached, enabled_seconds, auto_seconds, teleop_seconds, "
-                "disabled_seconds, first_us, last_us, timestamp_faults, records, "
-                "replay_safe, notes, indexed_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "utility_seconds, disabled_seconds, first_us, last_us, timestamp_faults, "
+                "records, replay_safe, notes, indexed_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (digest, name, after.st_size, _recorded_at(name), event, match,
                  int(scan.fms_attached), scan.mode_seconds[1] + scan.mode_seconds[2],
-                 scan.mode_seconds[1], scan.mode_seconds[2], scan.mode_seconds[0],
+                 scan.mode_seconds[1], scan.mode_seconds[2], scan.mode_seconds[3],
+                 scan.mode_seconds[0],
                  scan.first_us,
                  scan.last_us, scan.timestamp_faults, scan.records,
                  int(_replay_safe(scan.entries)),
