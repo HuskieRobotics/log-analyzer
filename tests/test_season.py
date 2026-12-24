@@ -190,6 +190,34 @@ class SeasonTest(unittest.TestCase):
         self.assertIsNone(row["total"])
         self.assertIsNotNone(row["overall"])
 
+    def test_a_percentile_is_the_value_held_that_fraction_of_the_time(self):
+        result, values = self.per_match("p95", "/Intake/RollerTemp")
+        self.assertFalse(result.from_statistics)
+        # 25 + 1.5 t held over 2-15 s: 95% of the 13 s is reached 12.35 s in, at t = 14.35 s,
+        # during the sample taken at 14.34 s
+        self.assertAlmostEqual(values["q12"], 25.0 + 1.5 * 14.34, places=2)
+        _result, p99 = self.per_match("p99", "/Intake/RollerTemp")
+        self.assertAlmostEqual(p99["q12"], 25.0 + 1.5 * 14.86, places=2)
+
+    def test_a_percentile_has_no_total(self):
+        result, _values = self.per_match("p95", "/Intake/RollerTemp")
+        [row] = summary_rows(result, "season")
+        self.assertIsNone(row["total"])
+        self.assertIsNotNone(row["overall"])
+
+    def test_percentiles_combine_from_every_value_held(self):
+        # mostly 1, briefly 2: 95% of the time it was at or below 1
+        steady = season.Value(1.0, 20.0, [(1.0, 19.0), (2.0, 1.0)])
+        # one second at 10
+        spike = season.Value(10.0, 1.0, [(10.0, 1.0)])
+
+        combined = season.combine("p95", [steady, spike])
+
+        # neither the higher of the two percentiles nor the lower: 95% of the 21 s is 19.95 s,
+        # which the 19 s at 1 and the 1 s at 2 reach
+        self.assertEqual(combined.value, 2.0)
+        self.assertAlmostEqual(combined.seconds, 21.0)
+
     # --- finding --------------------------------------------------------------------
 
     def test_find_reports_each_spell_with_its_time_and_mode(self):

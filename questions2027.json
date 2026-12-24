@@ -186,6 +186,51 @@
             "question": "When did the CANivore report errors?",
             "askedBy": "carried over from 2026",
             "ask": "find /RealOutputs/Alerts/errors --contains canivore"
+        },
+        {
+            "question": "What is the longest robot loop per match (ms)? Loops longer than 20 ms overrun; a single spike, such as the JIT compiling code early in a match, sets this.",
+            "askedBy": "Geoff",
+            "ask": "measure max /RealOutputs/LoggedRobot/FullCycleMS"
+        },
+        {
+            "question": "What is the 99th-percentile robot loop time per match (ms)? This shows how close the loop comes to 20 ms without being set by one spike.",
+            "askedBy": "Geoff",
+            "ask": "measure p99 /RealOutputs/LoggedRobot/FullCycleMS"
+        },
+        {
+            "question": "How many times per match does the robot loop overrun 20 ms? Consecutive overruns count once.",
+            "askedBy": "Geoff",
+            "ask": "measure rises /RealOutputs/LoggedRobot/FullCycleMS --above 20"
+        },
+        {
+            "question": "How many seconds per match is the robot loop overrunning 20 ms?",
+            "askedBy": "Geoff",
+            "ask": "measure time /RealOutputs/LoggedRobot/FullCycleMS --above 20"
+        },
+        {
+            "question": "How many garbage collections run per match? AdvantageKit logs the count each loop; with ZGC, SystemCore's default, each collection runs alongside the robot code rather than pausing it.",
+            "askedBy": "Geoff",
+            "ask": "measure sum /RealOutputs/LoggedRobot/GCCounts"
+        },
+        {
+            "question": "How long do garbage collections take per match (ms)? With ZGC this is mostly time spent alongside the robot code, competing for its CPU cores, not pauses.",
+            "askedBy": "Geoff",
+            "ask": "measure sum /RealOutputs/LoggedRobot/GCTimeMS"
+        },
+        {
+            "question": "Which part of the robot loop takes the longest (ms, 99th percentile)? LoggedTracer logs each part's time.",
+            "askedBy": "Geoff",
+            "ask": "measure p99 '/RealOutputs/LoggedTracer/*MS'"
+        },
+        {
+            "question": "How much memory does the robot code allocate per loop (KB)? Only logged with allocation tracing on (deploy with -PallocationTracing or -PjvmDiagnostics).",
+            "askedBy": "Geoff",
+            "ask": "measure mean /RealOutputs/LoggedTracer/FullLoopAllocatedKB"
+        },
+        {
+            "question": "Which part of the robot loop allocates the most memory (KB per loop)? Only logged with allocation tracing on.",
+            "askedBy": "Geoff",
+            "ask": "measure mean '/RealOutputs/LoggedTracer/*AllocatedKB'"
         }
     ]
 }

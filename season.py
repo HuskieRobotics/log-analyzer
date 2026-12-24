@@ -63,7 +63,11 @@ MEASURES = {
     "rms": ("weighted", "time-weighted root mean square (heating goes as current squared)"),
     "max": ("extreme", "highest value held"),
     "min": ("extreme", "lowest value held"),
+    "p95": ("percentile", "value it was at or below 95% of the time"),
+    "p99": ("percentile", "value it was at or below 99% of the time (loop times, spikes)"),
 }
+# The fraction of the time each percentile measure's value covers.
+PERCENTILES = {"p95": 0.95, "p99": 0.99}
 # Measures the index's per-mode statistics answer without any samples, for an
 # entry that is a numeric scalar (not a struct leaf).
 FROM_STATISTICS = {"mean", "rms", "max", "min", "integral"}
@@ -284,6 +288,22 @@ class Value:
     """One measure over one log (or match, or event)."""
     value: Optional[float]
     seconds: float = 0.0   # time behind a weighted value
+    # (value, seconds held) behind a percentile, so that several can be combined
+    held: Optional[List[Tuple[float, float]]] = None
+
+
+def _percentile(held: Sequence[Tuple[float, float]], fraction: float) -> Optional[float]:
+    """The value that the field was at or below for the fraction of the time held."""
+    if not held:
+        return None
+    ordered = sorted(held)
+    target = fraction * sum(seconds for _value, seconds in ordered)
+    running = 0.0
+    for value, seconds in ordered:
+        running += seconds
+        if running >= target:
+            return value
+    return ordered[-1][0]
 
 
 def measure_samples(kind: str, timestamps: Sequence[float], values: Sequence[Any],
@@ -325,6 +345,7 @@ def measure_samples(kind: str, timestamps: Sequence[float], values: Sequence[Any
         return Value(float(count))
 
     # The rest weigh each value by how long it held, inside the gate.
+    held_values: List[Tuple[float, float]] = []
     total = squares = seconds = 0.0
     low: Optional[float] = None
     high: Optional[float] = None
@@ -342,6 +363,8 @@ def measure_samples(kind: str, timestamps: Sequence[float], values: Sequence[Any
         if number is None:
             continue
         seconds += held
+        if kind in PERCENTILES:
+            held_values.append((number, held))
         total += number * held
         squares += number * number * held
         low = number if low is None else min(low, number)
@@ -354,6 +377,8 @@ def measure_samples(kind: str, timestamps: Sequence[float], values: Sequence[Any
         return Value(total / seconds if seconds else None, seconds)
     if kind == "rms":
         return Value(math.sqrt(squares / seconds) if seconds else None, seconds)
+    if kind in PERCENTILES:
+        return Value(_percentile(held_values, PERCENTILES[kind]), seconds, held_values)
     if kind == "max":
         return Value(high)
     return Value(low)
@@ -425,6 +450,11 @@ def combine(kind: str, values: Iterable[Value]) -> Value:
         return Value(max(v.value for v in present))
     if kind == "min":
         return Value(min(v.value for v in present))
+    if style == "percentile":
+        # a percentile can't be combined from percentiles; combine what's behind them
+        held = [pair for v in present for pair in (v.held or [])]
+        return Value(_percentile(held, PERCENTILES[kind]),
+                     sum(v.seconds for v in present), held)
     seconds = sum(v.seconds for v in present)
     if not seconds:
         return Value(None)
