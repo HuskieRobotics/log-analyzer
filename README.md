@@ -149,7 +149,13 @@ These apply to `timeAnalysis` and `valueAnalysis`. Checks do their own gating wi
 |----------|------|--------|-------------|
 | `enabled` | boolean | `true`/`false` | Only capture records when the robot is enabled |
 | `fmsAttached` | boolean | `true`/`false` | Only capture records when FMS is attached |
-| `robotMode` | string | `"auto"`, `"teleop"`, `"both"` | Filter by robot mode |
+| `robotMode` | string | `"auto"`, `"teleop"`, `"utility"`, `"both"` | Filter by robot mode; `"both"` doesn't filter |
+
+The robot's mode comes from `/DriverStation/Autonomous` in logs before 2027, and from
+AdvantageKit's `/DriverStation/RobotMode` from 2027. Utility mode, which replaced
+test mode in 2027, is a mode of its own: it runs tuning routines and tries out
+autos, so it is neither teleop nor auto. (Before 2027, a log can't tell test mode
+from teleop.)
 
 ### Entry names and wildcards
 
@@ -439,11 +445,11 @@ Measured on the 2026 set (10 logs):
 
 **What is stored.**
 - **Every log:** when it was recorded, event and match (from the name, when
-  present), whether it was a match (FMS attached), and seconds disabled, in auto and in
-  teleop. AdvantageKit replays (`..._sim.wpilog`, or `.wpilogxz`) are not indexed: they repeat a
+  present), whether it was a match (FMS attached), and seconds disabled, in auto, in
+  teleop and in utility mode. AdvantageKit replays (`..._sim.wpilog`, or `.wpilogxz`) are not indexed: they repeat a
   match the robot already logged.
 - **Every entry:** its type, record count and time range.
-- **Every numeric value, per robot mode** (disabled, auto, teleop): seconds held,
+- **Every numeric value, per robot mode** (disabled, auto, teleop, utility): seconds held,
   min, max, and time-weighted mean and RMS. These exist for every double, stored
   or not, and are what season trends compare — peak or RMS current per match,
   for instance.
@@ -575,9 +581,9 @@ non-empty value.
 - A match whose robot restarted has two logs; they count as one match.
 - A log whose name carries no event code takes the code of the other logs in
   its folder.
-- `measure` counts `--while enabled` (auto and teleop) by default; `find`
-  searches `--while always`. Either takes `auto`, `teleop`, `disabled` or
-  `always`.
+- `measure` counts `--while enabled` (auto and teleop, not utility mode) by
+  default; `find` searches `--while always`. Either takes `auto`, `teleop`,
+  `utility`, `disabled` or `always`.
 
 **Where the answers come from.**
 - `mean`, `rms`, `max`, `min` and `integral` of a plain numeric entry come

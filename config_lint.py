@@ -57,7 +57,7 @@ EXPECT_WORDS = {"empty", "present"}
 DEVIATION_KEYS = {"aboveSiblingsBy", "belowSiblingsBy"}
 CALCULATIONS = {"average", "max", "min", "abs_average", "abs_max", "abs_min", "count",
                 "outlier_2std", "abs_outlier_2std"}
-ROBOT_MODES = {"both", "auto", "teleop"}
+ROBOT_MODES = {"both", "auto", "teleop", "utility"}
 GATES = {"enabled", "disabled", "afterFirstEnable", "any"}
 STATISTICS = {"peak", "min", "mean", "rise"}
 SEVERITIES = {"error", "warning", "info"}
@@ -318,14 +318,12 @@ def _describe(states: Set[int]) -> str:
     """The robot modes a set of DriverStation states covers, in words."""
     modes = set()
     for state in states:
-        enabled, autonomous, _fms = _decode_state(state)
+        enabled, mode, _fms = _decode_state(state)
         if not enabled:
             modes.add("disabled")
-        elif autonomous:
-            modes.add("in auto")
         else:
-            modes.add("in teleop")
-    order = ["disabled", "in auto", "in teleop"]
+            modes.add(f"in {mode or 'teleop'}")
+    order = ["disabled", "in auto", "in teleop", "in utility"]
     return " or ".join(mode for mode in order if mode in modes)
 
 
