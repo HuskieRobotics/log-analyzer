@@ -39,12 +39,12 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from analysis import (MatchCache, classify_match_log, load_match_cache,
                       log_recorded_at, save_match_cache)
+from log_files import is_log_name
 from sync_logs import COPIED_PREFIX, UNREACHABLE_NOTICE
 
 HERE = Path(__file__).resolve().parent
 ANALYSIS = HERE / "analysis.py"
 SYNC = HERE / "sync_logs.py"
-LOG_SUFFIX = ".wpilog"
 
 # The monitor only ever analyses one log - the newest finished match - so
 # fetching the robot's whole history is pure waste. A season accumulates: the
@@ -72,11 +72,11 @@ class CycleResult:
 
 
 def list_logs(folder: Path) -> List[str]:
-    """Every .wpilog in the folder, newest recording first."""
+    """Every log (.wpilog or .wpilogxz) in the folder, newest recording first."""
     if not folder.is_dir():
         return []
     paths = [str(p) for p in folder.iterdir()
-             if p.is_file() and p.name.endswith(LOG_SUFFIX)]
+             if p.is_file() and is_log_name(p.name)]
     return sorted(paths, key=lambda p: (log_recorded_at(p), os.path.basename(p)),
                   reverse=True)
 
@@ -387,7 +387,7 @@ def main() -> None:
     parser.add_argument("--html", default="report.html",
                         help="report to rewrite in place (default report.html)")
     parser.add_argument("--sync-from", metavar="HOST",
-                        help="also fetch new logs from the roboRIO each cycle")
+                        help="also fetch new logs from the robot's SystemCore each cycle")
     parser.add_argument("--sync-newest", type=int, default=DEFAULT_SYNC_NEWEST,
                         metavar="N",
                         help=f"fetch only the N most recent logs "

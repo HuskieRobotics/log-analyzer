@@ -22,6 +22,7 @@ driven by a JSON config; there is no CLI beyond `analysis.py <log_folder> <confi
 | File | Role | Provenance |
 |---|---|---|
 | [datalog.py](../datalog.py) | Byte-level `.wpilog` record reader | Vendored from WPILib (`allwpilib`), BSD |
+| [log_files.py](../log_files.py) | Which files are logs (`.wpilog`, or XZ-compressed `.wpilogxz` from 2027), and their bytes for the reader: a `.wpilog` memory-mapped, a `.wpilogxz` decompressed, a cut-off one as far as it goes | — |
 | [StructDecoder.py](../StructDecoder.py) | WPILib struct schema parser + decoder | Port of AdvantageScope's `StructDecoder.ts`, Littleton Robotics BSD |
 | [Log.py](../Log.py) | In-memory field store (timestamps → values) | Simplified port of AdvantageScope's `shared/log` |
 | [analysis.py](../analysis.py) | Entry point: config, filtering, analysis, reporting | Original to this repo |
@@ -33,7 +34,7 @@ driven by a JSON config; there is no CLI beyond `analysis.py <log_folder> <confi
 | [config2025.json](../config2025.json), [config2026.json](../config2026.json) | Per-season example/default analysis configs | — |
 | [entry_patterns.py](../entry_patterns.py) | Segment-scoped glob matching for entry names | — |
 | [report_output.py](../report_output.py) | JSON and self-contained HTML renderings of a run | — |
-| [sync_logs.py](../sync_logs.py) | Standalone roboRIO log fetcher; shares only the destination folder | — |
+| [sync_logs.py](../sync_logs.py) | Standalone log fetcher for the robot's SystemCore (a roboRIO until 2026); shares only the destination folder | — |
 | [pit_monitor.py](../pit_monitor.py) | Hands-off loop: sync, decide, re-analyse, rewrite the page | — |
 | [tests/](../tests/) | Season-parameterized golden-output suite (stdlib `unittest`) | — |
 | `test/<season>/` | `.wpilog` fixtures per season; gitignored (~108 MB for 2025, ~433 MB for 2026) | — |

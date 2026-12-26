@@ -2,12 +2,18 @@
 
 A Python tool for analyzing WPILib DataLog (`.wpilog`) files from an FRC robot.
 
+From 2027, AdvantageKit compresses its logs with XZ by default (`.wpilogxz`). Every
+tool here reads both kinds, and a log cut off mid-write - copied while the robot was
+still writing it, or left unfinished when the robot lost power - is read as far as
+it goes. A compressed log is decompressed into memory, which makes reading it about
+30% slower than reading a plain one; a 2025 match log is about 55 MB decompressed.
+
 It is used two ways:
 
 - **After a practice session**, pointed at a folder of logs, to compute statistics
   across every file at once — cycle times, extremes, outliers. This is the
   original purpose and the reason the folder-wide aggregate exists.
-- **In the pit between matches**, to fetch the newest log off the roboRIO, run a
+- **In the pit between matches**, to fetch the newest log off the robot, run a
   set of automated checks over it, and rewrite an HTML page on a second screen —
   with nothing typed between matches.
 
@@ -20,7 +26,7 @@ It is used two ways:
 | `season.py` | Asks the index questions: finds when something happened, and measures things per match across a season. |
 | `config_lint.py` | Checks a config against the logs it will run on, before a run that would otherwise silently match nothing. |
 | `questions.py` | Keeps the team's questions with the `season.py` command for each, checks early in a season that the logs can answer them, and answers them all. |
-| `sync_logs.py` | Copies new logs off the roboRIO over SSH. Standalone; needs no config. |
+| `sync_logs.py` | Copies new logs off the robot's SystemCore over SSH. Standalone; needs no config. |
 | `pit_monitor.py` | Loops: sync, pick the newest finished match, re-run the analysis, rewrite the report. |
 
 ## Quick start
@@ -434,7 +440,7 @@ Measured on the 2026 set (10 logs):
 **What is stored.**
 - **Every log:** when it was recorded, event and match (from the name, when
   present), whether it was a match (FMS attached), and seconds disabled, in auto and in
-  teleop. AdvantageKit replays (`..._sim.wpilog`) are not indexed: they repeat a
+  teleop. AdvantageKit replays (`..._sim.wpilog`, or `.wpilogxz`) are not indexed: they repeat a
   match the robot already logged.
 - **Every entry:** its type, record count and time range.
 - **Every numeric value, per robot mode** (disabled, auto, teleop): seconds held,
@@ -665,7 +671,7 @@ Two files ship:
 
 ### sync_logs.py
 
-Copies new `.wpilog` files off the roboRIO over SSH. It needs no config file.
+Copies new logs (`.wpilog` and `.wpilogxz` files) off the robot's SystemCore over SSH. It needs no config file.
 
 ```bash
 python sync_logs.py ./logs --host 10.30.61.2 --newest 5
@@ -673,12 +679,12 @@ python sync_logs.py ./logs --host 10.30.61.2 --newest 5
 
 | Option | Description |
 |--------|-------------|
-| `--host HOST` | roboRIO address (default `10.30.61.2`) |
-| `--user USER` | SSH user (default `admin`) |
+| `--host HOST` | SystemCore's address (default `10.30.61.2`) |
+| `--user USER` | SSH user (default `systemcore`) |
 | `--identity PATH` | SSH private key to use |
-| `--sshpass` | Authenticate via `sshpass`, needed for an empty password, which `ssh` cannot supply on its own. Not available on Windows — use a key. |
-| `--password PASSWORD` | Password for `--sshpass` (default: empty) |
-| `--remote-dir DIR` | Directory to search on the robot; repeatable (default `/media/sda1 /media/sda2 /U /home/lvuser/logs`) |
+| `--sshpass` | Authenticate via `sshpass`, which supplies the password that `ssh` cannot supply on its own without a key. Not available on Windows — use a key. |
+| `--password PASSWORD` | Password for `--sshpass` (default `systemcore`, SystemCore's) |
+| `--remote-dir DIR` | Directory to search on the robot, and everything under it; repeatable (default `/U /home/systemcore/logs`: AdvantageKit logs to `/U/logs`, on the USB drive) |
 | `--from-local DIR` | Read from a local directory instead of a robot |
 | `--allow-prompt` | Drop `BatchMode` so `ssh` may ask for a password. For first-time setup, not for an unattended loop. |
 | `--since YYYY-MM-DD` | Only logs recorded on or after this date; a log whose name carries no date is skipped |
@@ -703,7 +709,8 @@ A log that will not copy is not retried forever. A finished log can be damaged
 so the robot cannot read its tail (power lost mid-write, or a bad spot on the
 stick), and then every attempt fails at the same place. Failures are recorded in
 `.sync-failures.json` in the destination folder. After three at the same remote
-size, the part that did copy is kept as `<name>.truncated.wpilog` and the log is
+size, the part that did copy is kept as `<name>.truncated.wpilog` (or
+`.truncated.wpilogxz`) and the log is
 skipped from then on, with a line saying so. A truncated log still opens in
 AdvantageScope and analyzes up to where it stops. If the log's size changes it is
 tried again; `--retry-failed` forces a retry. scp reports a read error on the
@@ -718,12 +725,19 @@ terminal the progress line updates in place. `pit_monitor.py` relays these lines
 as they happen, prefixed `sync:`, and leaves out any that only repeat the
 previous cycle.
 
-First-time setup needs the host key accepted once:
+SystemCore asks for a password (`systemcore`), which the sync can't answer
+unattended: it runs `ssh` with `BatchMode`, so that an absent robot fails fast
+rather than waiting at a prompt. First-time setup therefore installs a key, which
+also accepts the host key:
 
 ```bash
-ssh admin@10.30.61.2        # confirm the fingerprint, then exit
+ssh-keygen -t ed25519               # only if this laptop has no key yet
+ssh-copy-id systemcore@10.30.61.2   # confirm the fingerprint; the password is systemcore
 python sync_logs.py ./logs --probe
 ```
+
+Reimaging SystemCore removes the key, so install it again after an update. On
+Windows, which has no `ssh-copy-id`, `sync_logs.py`'s docstring has the command.
 
 ### pit_monitor.py
 
@@ -737,7 +751,7 @@ python pit_monitor.py ./logs checks2026.json --html report.html \
 | Option | Description |
 |--------|-------------|
 | `--html PATH` | Report to rewrite in place (default `report.html`) |
-| `--sync-from HOST` | Also fetch new logs from the roboRIO each cycle |
+| `--sync-from HOST` | Also fetch new logs from the robot's SystemCore each cycle |
 | `--sync-newest N` | Fetch only the N most recent logs (default 10); `0` fetches everything the robot has, which is rarely wanted |
 | `--sync-arg ARG` | Extra argument passed through to `sync_logs.py`. Repeatable, and needs the `=` form so argparse does not read the value as an option of its own: `--sync-arg=--min-size --sync-arg=1000000` |
 | `--interval SECONDS` | Seconds between cycles (default 20) |
