@@ -139,7 +139,10 @@ replay (§3.7) calls too. The single pass over records does five things in order
 1. **Control records** maintain the `entries` id→`StartRecordData` map.
 2. **DriverStation tracking** — `/DriverStation/Enabled`, `/Autonomous`,
    `/FMSAttached` update three "most recent value" variables. These are *always*
-   updated, even for filtered-out records.
+   updated, even for filtered-out records. From 2027, AdvantageKit logs the
+   robot's mode as the `/DriverStation/RobotMode` string instead of the
+   `/Autonomous` boolean, so the mode variable is auto, teleop or utility; utility
+   mode (tuning, and trying out autos) is a mode of its own.
 3. **Schema capture** — an entry named `/.schema/struct:<Type>` is fed to the
    struct decoder as `<Type>`. Other schemas under `/.schema/` (protobuf's
    `/.schema/proto:<Type>`) are not; their data entries are kept as raw.
