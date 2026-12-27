@@ -484,18 +484,20 @@ class ExcludeMessageTest(unittest.TestCase):
         self.assertEqual(found[0].detail, "CANivore error detected")
         self.assertEqual(found[0].durations, [4.0])      # 2.0 -> 6.0
 
-    def test_the_shipped_config_suppresses_only_the_camera_messages(self):
-        """Pins what checks2026.json actually excludes."""
-        config = json.loads((REPO_ROOT / "checks2026.json").read_text())
-        rule = next(c for c in config["checks"]
-                    if c["entry"] == "/RealOutputs/Alerts/errors"
-                    and c["severity"] == "error")
-        self.assertEqual(rule["excludeMessage"], [
-            "camera * connected to NT but not publishing frames",
-            "camera * disconnected from NT"])
-        # the precise rule that replaces them must still be present
-        names = {c["name"] for c in config["checks"]}
-        self.assertIn("Camera frames", names)
+    def test_the_shipped_configs_suppress_only_the_camera_messages(self):
+        """Pins what checks2026.json and checks2027.json actually exclude."""
+        for name in ("checks2026.json", "checks2027.json"):
+            with self.subTest(config=name):
+                config = json.loads((REPO_ROOT / name).read_text())
+                rule = next(c for c in config["checks"]
+                            if c["entry"] == "/RealOutputs/Alerts/errors"
+                            and c["severity"] == "error")
+                self.assertEqual(rule["excludeMessage"], [
+                    "camera * connected to NT but not publishing frames",
+                    "camera * disconnected from NT"])
+                # the precise rule that replaces them must still be present
+                names = {c["name"] for c in config["checks"]}
+                self.assertIn("Camera frames", names)
 
 
 class DurationDescriptionTest(unittest.TestCase):
@@ -678,7 +680,10 @@ class PoseOffFieldTest(unittest.TestCase):
     """The shipped bounds on the pose estimator, against measured magnitudes.
 
     Rules are read from checks2026.json rather than restated, so the thresholds
-    this pins are the ones actually shipped.
+    this pins are the ones actually shipped. The poses in these tests are given
+    from the field's corner, as the 2026 logs measured them; log_with_poses
+    moves them to the config's origin, so PoseOffField2027Test checks the same
+    places on the field against checks2027.json's center origin.
 
     The numbers come from the ten 2026 logs, measured against the real REBUILT
     field. Healthy matches put the estimated pose outside it by at most 0.54 m:
@@ -689,12 +694,19 @@ class PoseOffFieldTest(unittest.TestCase):
     with headroom while leaving the teleport an order of magnitude clear of it.
     """
 
+    CONFIG = "checks2026.json"
+
     @classmethod
     def setUpClass(cls):
-        config = json.loads((REPO_ROOT / "checks2026.json").read_text())
+        config = json.loads((REPO_ROOT / cls.CONFIG).read_text())
         cls.field = config["field"]
         cls.FIELD_X = cls.field["length"]
         cls.FIELD_Y = cls.field["width"]
+        # where the field's corner is, in the config's coordinates
+        if cls.field.get("origin", "corner") == "center":
+            cls.CORNER = (-cls.FIELD_X / 2, -cls.FIELD_Y / 2)
+        else:
+            cls.CORNER = (0.0, 0.0)
         cls.rules = [rule for rule in config["checks"]
                      if rule["name"].startswith("Robot pose off the field")]
 
@@ -705,11 +717,12 @@ class PoseOffFieldTest(unittest.TestCase):
         excursion goes unreported. Pinning the four thresholds to the one
         declared size means a rollover cannot update them by halves."""
         margin = self.field["margin"]
+        x0, y0 = self.CORNER
         expected = {
-            "Robot pose off the field (-x)": ("below", -margin),
-            "Robot pose off the field (+x)": ("above", self.FIELD_X + margin),
-            "Robot pose off the field (-y)": ("below", -margin),
-            "Robot pose off the field (+y)": ("above", self.FIELD_Y + margin),
+            "Robot pose off the field (-x)": ("below", x0 - margin),
+            "Robot pose off the field (+x)": ("above", x0 + self.FIELD_X + margin),
+            "Robot pose off the field (-y)": ("below", y0 - margin),
+            "Robot pose off the field (+y)": ("above", y0 + self.FIELD_Y + margin),
         }
         self.assertEqual({rule["name"] for rule in self.rules}, set(expected))
         for rule in self.rules:
@@ -732,13 +745,16 @@ class PoseOffFieldTest(unittest.TestCase):
     def setUp(self):
         self.assertEqual(len(self.rules), 4, "expected one rule per field edge")
 
-    def log_with_poses(self, poses):
+    def log_with_poses(self, poses, from_corner=True):
         """A Log holding Pose2d structs, flattened the way the real logs are.
 
         The schemas are registered by hand so this needs no .wpilog: it also
         pins that a Pose2d still flattens to translation/x and translation/y,
-        which is what the config's entry paths depend on.
+        which is what the config's entry paths depend on. Poses are given from
+        the field's corner unless from_corner is False, when they are already
+        in the config's coordinates.
         """
+        x0, y0 = self.CORNER if from_corner else (0.0, 0.0)
         log = log_with_enabled([(0.0, True)])
         log.struct_decoder.add_schema("Translation2d", b"double x;double y")
         log.struct_decoder.add_schema("Rotation2d", b"double value")
@@ -746,11 +762,11 @@ class PoseOffFieldTest(unittest.TestCase):
             "Pose2d", b"Translation2d translation;Rotation2d rotation")
         for timestamp, x, y in poses:
             log.put_struct("/RealOutputs/Drivetrain/Pose", timestamp,
-                           struct.pack("<ddd", x, y, 0.0), "Pose2d", False)
+                           struct.pack("<ddd", x + x0, y + y0, 0.0), "Pose2d", False)
         return log
 
-    def findings(self, poses):
-        log = self.log_with_poses(poses)
+    def findings(self, poses, from_corner=True):
+        log = self.log_with_poses(poses, from_corner)
         return compute_checks(log, "a.wpilog", self.rules).findings
 
     def test_a_pose_on_the_field_raises_nothing(self):
@@ -798,7 +814,8 @@ class PoseOffFieldTest(unittest.TestCase):
         by_rule = {f.rule_name: f for f in found}
         self.assertIn("Robot pose off the field (-y)", by_rule)
         self.assertTrue(all(f.severity == "error" for f in found))
-        self.assertIn("-17.8", by_rule["Robot pose off the field (-y)"].detail)
+        self.assertIn(f"{-17.896 + self.CORNER[1]:g}",
+                      by_rule["Robot pose off the field (-y)"].detail)
         # x reached only -0.591 here, inside the drift the margin allows. The
         # divergence is caught on the axis that actually left the field, which
         # is why each edge is bounded separately.
@@ -814,6 +831,62 @@ class PoseOffFieldTest(unittest.TestCase):
             with self.subTest(x=x, y=y):
                 names = {f.rule_name for f in self.findings([(1.0, x, y)])}
                 self.assertIn(expected, names)
+
+
+class PoseOffField2027Test(PoseOffFieldTest):
+    """The same bounds in checks2027.json, whose field origin is the center.
+
+    From 2027, 3061-lib puts the field's origin at its center, so half the
+    field has negative x and y. The 2026 bounds, whose -x edge is at -1 m,
+    reported a 2027 robot off the field whenever it was in that half. Every
+    test above runs again here, at the same places on the field.
+    """
+
+    CONFIG = "checks2027.json"
+
+    def test_the_field_declares_its_origin(self):
+        self.assertEqual(self.field["origin"], "center")
+
+    def test_a_pose_with_negative_coordinates_raises_nothing(self):
+        """The red Start Point in 3061-lib's 2027 frame, and near a corner."""
+        self.assertEqual(self.findings([(1.0, -5.27, -1.03), (2.0, -8.0, -3.9)],
+                                       from_corner=False), [])
+
+
+class Shipped2027ChecksTest(unittest.TestCase):
+    """checks2027.json's rules for what 3061-lib logs from 2027."""
+
+    @classmethod
+    def setUpClass(cls):
+        config = json.loads((REPO_ROOT / "checks2027.json").read_text())
+        cls.rules = {rule["name"]: rule for rule in config["checks"]}
+
+    def findings(self, rule_name, log):
+        return compute_checks(log, "a.wpilog", [self.rules[rule_name]]).findings
+
+    def test_a_device_reporting_bad_CAN_communication_is_named(self):
+        """FaultReporter logs each Phoenix device's IsDeviceCANGood signal."""
+        log = log_with_enabled([(0.0, True)])
+        good = "/RealOutputs/SystemStatus/Drivetrain/FL Drive/CANGood"
+        bad = "/RealOutputs/SystemStatus/Drivetrain/BL Drive/CANGood"
+        log.put_boolean(good, 1.0, True)
+        log.put_boolean(bad, 1.0, True)
+        log.put_boolean(bad, 2.0, False)
+        found = self.findings("Device reported bad CAN communication", log)
+        self.assertEqual([(f.entry, f.timestamp) for f in found], [(bad, 2.0)])
+
+    def test_each_CANivore_is_checked(self):
+        """Since 3061-lib's PR #236, each CANivore's status is under its bus name."""
+        log = log_with_enabled([(0.0, True)])
+        log.put_string("/RealOutputs/CANivoreStatus/canbus1/Status", 1.0, "OK")
+        log.put_string("/RealOutputs/CANivoreStatus/canbus1/Status", 2.0, "Bus Off")
+        found = self.findings("CANivore not OK", log)
+        self.assertEqual([f.entry for f in found],
+                         ["/RealOutputs/CANivoreStatus/canbus1/Status"])
+
+    def test_the_cameras_are_the_2027_robots(self):
+        self.assertEqual(self.rules["Camera frames"]["expectEntries"],
+                         ["FL", "FR", "BL", "BR"])
 
 
 class MergeAndFormatTest(unittest.TestCase):

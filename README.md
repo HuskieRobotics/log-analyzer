@@ -48,10 +48,10 @@ python season.py ./logs find '/RealOutputs/Alerts/errors' --contains canivore
 python config_lint.py config2026.json ./logs
 
 # Pit checks on the newest match, as an HTML page
-python analysis.py ./logs checks2026.json --matches-only --latest --html report.html
+python analysis.py ./logs checks2027.json --matches-only --latest --html report.html
 
 # Hands off: fetch from the robot and keep the page current
-python pit_monitor.py ./logs checks2026.json --html report.html --sync-from 10.30.61.2
+python pit_monitor.py ./logs checks2027.json --html report.html --sync-from 10.30.61.2
 ```
 
 ## analysis.py
@@ -108,8 +108,13 @@ One JSON file holds filtering, analyses and checks. Every section is optional.
 }
 ```
 
-The repository ships three examples: `config2025.json` and `config2026.json`
-(analyses, for practice review) and `checks2026.json` (checks, for the pit).
+The repository ships four examples: `config2025.json` and `config2026.json`
+(analyses, for practice review), and `checks2026.json` and `checks2027.json`
+(checks, for the pit). `checks2027.json` has the checks for what 3061-lib logs on
+every robot: alerts, cameras, disconnected devices, CANivores, each Phoenix
+device's report of its own CAN communication, drive and steer motor temperatures,
+vision and the pose. The 2027 robot's mechanisms get their checks once they are
+built.
 
 ### Checking a config
 
@@ -395,6 +400,14 @@ margin its pose-bounds thresholds derive from:
 changes between seasons by more than the margin allows, and getting it wrong does
 not just loosen a bound — it rescales the healthy baseline every other threshold
 was chosen against. Re-measure it each season rather than copying it forward.
+
+From 2027, 3061-lib puts the field's origin at its center, so half the field has
+negative x and y. `checks2027.json`'s `field` block says so with
+`"origin": "center"`, and its pose bounds are half the length and width plus the
+margin (±9.27 m and ±5.035 m), where `checks2026.json`'s run from −1 m to the
+length and width plus 1 m. The test reads `origin` to derive the bounds either
+way. Until the 2027 game manual is released at kickoff, the block holds the 2026
+field, marked provisional in its `source`.
 
 ## Reports
 

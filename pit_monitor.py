@@ -4,7 +4,7 @@
 Composes the two standalone tools rather than absorbing them: sync_logs.py
 fetches, analysis.py analyses, and this loops.
 
-    ./pit_monitor.py ./logs checks2026.json --sync-from 10.30.61.2
+    ./pit_monitor.py ./logs checks2027.json --sync-from 10.30.61.2
 
 Each cycle it optionally syncs, works out which log *would* be analysed, and
 re-runs the analyser only if that has changed - not just once the sync is done
